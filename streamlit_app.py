@@ -1,8 +1,11 @@
+import os
+import json
+from pathlib import Path
 import streamlit as st
 import requests
 from PIL import Image
 
-API_URL = "http://127.0.0.1:8000"
+API_URL = os.environ.get("SKIN_API_URL", "http://127.0.0.1:8000")
 
 st.set_page_config(
     page_title="Skin Lesion Screening",
@@ -110,7 +113,7 @@ with right_col:
                             result["threshold"]
                         )
 
-                        suspicious = score >= threshold
+                        suspicious = result.get("suspicious", score >= threshold)
 
                         # -----------------------------
                         # Result card
@@ -238,50 +241,42 @@ st.divider()
 
 st.subheader("Model Comparison")
 
-comparison_data = {
-    "Model": [
-        "EfficientNetB0",
-        "EfficientNetV2B0",
-        "MobileNetV3Large"
-    ],
-    "Accuracy": [
-        "77.18%",
-        "75.23%",
-        "77.71%"
-    ],
-    "Sensitivity": [
-        "84.28%",
-        "82.08%",
-        "83.02%"
-    ],
-    "Specificity": [
-        "75.26%",
-        "73.38%",
-        "76.28%"
-    ],
-    "F1 Score": [
-        "61.12%",
-        "58.52%",
-        "61.32%"
-    ],
-    "ROC-AUC": [
-        "88.89%",
-        "86.84%",
-        "89.15%"
-    ]
-}
-
-st.dataframe(
-    comparison_data,
-    use_container_width=True,
-    hide_index=True
-)
-
+results_dir = Path(__file__).resolve().parent / "outputs"
+comparison_rows = []
+for run, label in [
+    ("mobilenetv3large_auc_schedule", "MobileNetV3Large (selected)"),
+    ("mobilenetv3large_30epochs", "MobileNetV3Large (new training)"),
+    ("densenet121", "DenseNet121"),
+]:
+    metrics_path = results_dir / f"{run}_metrics.json"
+    if metrics_path.exists():
+        metrics = json.loads(metrics_path.read_text())
+        comparison_rows.append({
+            "Model": label,
+            "Cutoff": metrics["threshold"],
+            "Accuracy": f"{metrics['accuracy']:.2%}",
+            "Sensitivity": f"{metrics['sensitivity_recall']:.2%}",
+            "Specificity": f"{metrics['specificity']:.2%}",
+            "F1 Score": f"{metrics['f1']:.3f}",
+            "ROC-AUC": f"{metrics['roc_auc']:.3f}",
+        })
+if comparison_rows:
+    st.dataframe(comparison_rows, use_container_width=True, hide_index=True)
+else:
+    st.info("Saved model evaluation results are not available.")
 st.caption(
-    "MobileNetV3Large was selected for deployment because it achieved "
-    "the best overall ROC-AUC, accuracy, specificity, and F1 score "
-    "while remaining lightweight."
+    "The selected MobileNetV3Large uses cutoff 0.35. All rows show saved test "
+    "results at their stated cutoffs; accuracy and recall across different "
+    "cutoffs are not a like-for-like comparison."
 )
+validation_path = results_dir / "mobilenetv3large_auc_schedule_validation.json"
+if validation_path.exists():
+    selected = json.loads(validation_path.read_text())["metrics_by_threshold"]["0.35"]
+    st.caption(
+        f"Selected model at cutoff 0.35 on validation data: accuracy "
+        f"{selected['accuracy']:.2%}, sensitivity {selected['sensitivity_recall']:.2%}, "
+        f"specificity {selected['specificity']:.2%}."
+    )
 
 # -----------------------------
 # Disclaimer

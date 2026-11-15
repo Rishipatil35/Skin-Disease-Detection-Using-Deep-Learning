@@ -1,142 +1,110 @@
-# Skin Lesion Screening — BTech Major Project
+# Skin Disease Detection Using Deep Learning
 
-A research/educational binary skin-lesion screening prototype using HAM10000 and transfer learning.
+An educational dermoscopic skin-lesion screening application using TensorFlow,
+FastAPI and Streamlit. Predictions are suspicious/non-suspicious screening outputs,
+not medical diagnoses.
 
-## Important scope
+## Selected model
+- Checkpoint: `models/mobilenetv3large_auc_schedule.keras`
+- Decision cutoff: **0.35**
+- Input: 224 x 224 RGB dermoscopic images
+- Test set: 1,494 images; accuracy **79.38%**, sensitivity **80.19%**,
+  specificity **79.17%**, F1 **0.6235**, ROC-AUC **0.8926**
+- The previous 82.66% accuracy belongs to a different MobileNet run at cutoff 0.50.
 
-This is **not a medical diagnostic system**. The output should be described as a suspicious-pattern screening result, not as a confirmed cancer diagnosis.
+[Detailed results and limitations](docs/results/Results.md)
 
-Academic binary mapping used in this implementation:
+![Selected model confusion matrix](docs/results/confusion_matrix.png)
 
-- Suspicious (`1`): `mel`, `bcc`, `akiec`
-- Non-suspicious (`0`): `nv`, `bkl`, `df`, `vasc`
-
-Discuss this mapping with your project guide before final submission.
-
-## Project structure
-
-```text
-skin_cancer_screening/
-├── api/main.py
-├── data/
-│   ├── HAM10000_images/
-│   ├── HAM10000_metadata.csv
-│   └── processed/
-├── models/
-├── outputs/
-├── src/
-│   ├── config.py
-│   ├── data.py
-│   ├── evaluate_thresholds.py
-│   ├── models.py
-│   ├── prepare_dataset.py
-│   └── train.py
-├── streamlit_app.py
-└── requirements.txt
-```
-
-## 1. Add HAM10000
-
-Place metadata here:
-
-```text
-data/HAM10000_metadata.csv
-```
-
-Place all HAM10000 `.jpg` images here:
-
-```text
-data/HAM10000_images/
-```
-
-If you downloaded the official dataset in two image folders, copy the images from both folders into `HAM10000_images`.
-
-## 2. Create environment
-
-Windows PowerShell:
+## Setup on Windows
+Use Python 3.11. From this project folder:
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-## 3. Create train / validation / test split
+The trained `.keras` checkpoints and HAM10000 images are excluded from Git.
+For inference, place the selected checkpoint at the path above; a fresh clone
+cannot make predictions without it. Do not use another architecture under that name.
+
+Start the backend:
 
 ```powershell
-python -m src.prepare_dataset
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --reload
 ```
 
-This creates:
-
-- `data/processed/train.csv` (~70%)
-- `data/processed/val.csv` (~15%)
-- `data/processed/test.csv` (~15%)
-
-When `lesion_id` exists, the split is lesion-group-aware so images from the same lesion do not leak across train/validation/test sets.
-
-## 4. Train the first model
-
-Start with EfficientNetB0:
+In a second terminal, start the interface:
 
 ```powershell
-python -m src.train --model efficientnetb0 --epochs 10 --fine-tune-epochs 5 --batch-size 8
+.\.venv\Scripts\python.exe -m streamlit run streamlit_app.py
 ```
 
-For low-memory CPU training, use `--batch-size 4`.
+Open http://localhost:8501. Backend health: http://127.0.0.1:8000/health.
+Upload a dermoscopic JPG or PNG, then select **Analyze Image**. The result shows
+the category, model score and decision cutoff. Scores are not calibrated cancer
+probabilities. Non-skin images are unsupported and are not automatically detected.
 
-Comparison models:
+## Data and training
+Place `HAM10000_metadata.csv` in `data/` and JPG images in
+`data/HAM10000_images/`. If the dataset arrives in two image folders, place images
+from both into this directory. Create splits only for a new dataset setup:
 
 ```powershell
-python -m src.train --model efficientnetv2b0 --epochs 10 --fine-tune-epochs 5 --batch-size 8
-python -m src.train --model mobilenetv3large --epochs 10 --fine-tune-epochs 5 --batch-size 8
+.\.venv\Scripts\python.exe -m src.prepare_dataset
 ```
 
-Do not claim an accuracy until training and the independent test evaluation are complete.
+For existing experiments, keep `data/processed/train.csv`, `val.csv` and `test.csv`
+unchanged. An audit of the current splits found 7,002 / 1,519 / 1,494 images and
+no shared image IDs or lesion IDs between splits.
 
-## 5. Check decision thresholds
+Binary mapping: suspicious = `mel`, `bcc`, `akiec`; non-suspicious = `nv`, `bkl`,
+`df`, `vasc`. Discuss this academic mapping with your project guide.
+
+The initial models use ImageNet weights and learn from HAM10000. A classifier-head
+stage is followed by fine-tuning with batch normalization frozen. Class weighting
+and image augmentation are enabled.
 
 ```powershell
-python -m src.evaluate_thresholds --model efficientnetb0
+.\.venv\Scripts\python.exe -m src.train --model mobilenetv3large --run-name mobilenetv3large_30epochs --epochs 30 --fine-tune-epochs 30 --batch-size 8 --patience 7
 ```
 
-For a screening project, pay close attention to sensitivity/recall of the suspicious class, while also reporting specificity, precision, F1, ROC-AUC, and the confusion matrix.
-
-## 6. Start backend
+The selected schedule experiment requires the head checkpoint from that run:
 
 ```powershell
-uvicorn api.main:app --reload
+.\.venv\Scripts\python.exe -m src.finetune_auc_schedule
 ```
 
-Health check:
+It restores 35% dropout, monitors validation AUC for learning-rate reduction and
+early stopping, and uses a 0.001 minimum improvement. It ran 14 fine-tuning epochs.
+Existing run outputs are protected; use a new `--run-name` when repeating an
+experiment. The schedule experiment evaluates validation data only. Choose the
+candidate and cutoff using validation data before reporting its test performance.
 
-```text
-http://127.0.0.1:8000/health
-```
+A 50% dropout experiment performed worse overall on validation data and was not
+selected. DenseNet121 was also evaluated. Saved comparisons retain their cutoffs.
 
-FastAPI docs:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-## 7. Start Streamlit frontend
-
-Open another terminal in the project folder:
+## Rebuild report figures
 
 ```powershell
-.venv\Scripts\Activate.ps1
-streamlit run streamlit_app.py
+.\.venv\Scripts\python.exe compare_models.py
 ```
 
-The Streamlit app sends the uploaded image to the FastAPI `/predict` endpoint.
+This reads saved metrics and writes the comparison CSV, chart, confusion matrix,
+training curves and report to `docs/results/`. Legacy manually entered scores are
+excluded. The test set has been examined for earlier experiments, so these results
+are not an untouched external validation. Further tuning should use validation
+or new data, not these test scores.
 
-## Recommended experiment plan
+## Repository contents
+- `api/main.py`: selected checkpoint, upload endpoint and cutoff.
+- `streamlit_app.py`: image-upload interface and saved results.
+- `src/`: dataset preparation, model definitions, training and experiments.
+- `outputs/`: selected aggregate metrics and training history; raw data ignored.
+- `docs/results/`: reproducible report and figures.
 
-Train and compare exactly three architectures:
-
-1. EfficientNetB0 — primary/deployment candidate
-2. EfficientNetV2B0 — stronger comparison model
-3. MobileNetV3Large — lightweight comparison
-
-Pick the final deployed model using held-out test performance, emphasizing sensitivity, specificity, F1, ROC-AUC, and practical inference cost rather than accuracy alone.
+## Limitations
+This is a research prototype for dermoscopic images, not an assessment of ordinary
+phone photos or all skin diseases. The selected test evaluation missed 63 of 318
+suspicious cases and flagged 245 benign cases. External clinical validation has
+not been performed. Do not use the app to make medical decisions.

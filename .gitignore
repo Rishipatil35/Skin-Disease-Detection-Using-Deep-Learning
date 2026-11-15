@@ -9,3 +9,8 @@ data/HAM10000_images/*
 data/HAM10000_metadata.csv
 data/processed/*.csv
 .DS_Store
+# Include aggregate evaluation evidence, not raw images or predictions.
+!outputs/mobilenetv3large_auc_schedule_metrics.json
+!outputs/mobilenetv3large_auc_schedule_validation.json
+!outputs/mobilenetv3large_30epochs_metrics.json
+!outputs/densenet121_metrics.json

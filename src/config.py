@@ -26,6 +26,7 @@ DX_NAMES = {
 }
 
 MODEL_NAMES = {
+    "densenet121": "DenseNet121",
     "efficientnetb0": "EfficientNetB0",
     "efficientnetv2b0": "EfficientNetV2B0",
     "mobilenetv3large": "MobileNetV3Large",

@@ -15,12 +15,13 @@ app = FastAPI(
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 
-MODEL_PATH = ROOT_DIR / "models" / "mobilenetv3large.keras"
+MODEL_PATH = ROOT_DIR / "models" / "mobilenetv3large_auc_schedule.keras"
 
 IMG_SIZE = (224, 224)
 
 # Threshold selected using validation set
 THRESHOLD = 0.35
+MODEL_RUN = "mobilenetv3large_auc_schedule"
 
 
 # -------------------------------------------------
@@ -37,7 +38,7 @@ model = tf.keras.models.load_model(
     compile=False
 )
 
-print("✅ MobileNetV3Large model loaded")
+print(f"MobileNetV3Large model loaded: {MODEL_RUN}")
 print("Threshold:", THRESHOLD)
 
 
@@ -75,6 +76,7 @@ def root():
     return {
         "message": "Skin Lesion Screening API is running",
         "model": "MobileNetV3Large",
+        "model_run": MODEL_RUN,
         "threshold": THRESHOLD
     }
 
@@ -84,7 +86,9 @@ def health():
     return {
         "status": "healthy",
         "model_loaded": True,
-        "model": "MobileNetV3Large"
+        "model": "MobileNetV3Large",
+        "model_run": MODEL_RUN,
+        "threshold": THRESHOLD
     }
 
 
@@ -131,10 +135,12 @@ async def predict(file: UploadFile = File(...)):
 
         return {
             "classification": classification,
+            "suspicious": suspicious,
             "risk_score": round(probability, 4),
             "risk_percentage": round(probability * 100, 2),
             "threshold": THRESHOLD,
             "model": "MobileNetV3Large",
+            "model_run": MODEL_RUN,
             "recommendation": recommendation,
             "disclaimer": (
                 "This system is intended for research and educational "
@@ -143,8 +149,10 @@ async def predict(file: UploadFile = File(...)):
             )
         }
 
+    except (tf.errors.InvalidArgumentError, ValueError) as e:
+        raise HTTPException(status_code=400, detail="Please upload a valid JPG or PNG image.") from e
     except Exception as e:
         raise HTTPException(
             status_code=500,
-            detail=f"Prediction failed: {str(e)}"
+            detail="Prediction failed. Please try another image."
         )

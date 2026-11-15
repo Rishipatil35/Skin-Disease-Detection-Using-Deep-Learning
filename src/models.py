@@ -15,6 +15,9 @@ def get_backbone(name: str):
     if name == "mobilenetv3large":
         return tf.keras.applications.MobileNetV3Large
 
+    if name == "densenet121":
+        return tf.keras.applications.DenseNet121
+
     raise ValueError(f"Unsupported model: {name}")
 
 
@@ -28,8 +31,15 @@ def build_model(name: str, augment=True):
 
     x = augmentation_layer()(inputs) if augment else inputs
 
-    # No Lambda(preprocess_input) here.
-    # These application models include preprocessing/rescaling.
+    # DenseNet expects ImageNet channel normalization; embed it in the
+    # saved model so training and API inference use identical preprocessing.
+    if name.lower() == "densenet121":
+        x = tf.keras.layers.Rescaling(1.0 / 255.0)(x)
+        x = tf.keras.layers.Normalization(
+            axis=-1, mean=[0.485, 0.456, 0.406],
+            variance=[0.229 ** 2, 0.224 ** 2, 0.225 ** 2],
+        )(x)
+
     backbone = backbone_cls(
         include_top=False,
         weights="imagenet",

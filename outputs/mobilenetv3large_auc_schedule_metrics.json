@@ -1,0 +1,16 @@
+{
+  "model_run": "mobilenetv3large_auc_schedule",
+  "split": "test",
+  "images": 1494,
+  "threshold": 0.35,
+  "accuracy": 0.7938420348058902,
+  "precision": 0.51,
+  "sensitivity_recall": 0.8018867924528302,
+  "specificity": 0.7916666666666666,
+  "f1": 0.6234718826405868,
+  "roc_auc": 0.8925656740683694,
+  "tn": 931,
+  "fp": 245,
+  "fn": 63,
+  "tp": 255
+}

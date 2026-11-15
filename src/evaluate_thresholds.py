@@ -13,11 +13,11 @@ def main():
     parser.add_argument("--model", default="efficientnetb0")
     args = parser.parse_args()
 
-    test_df = pd.read_csv(PROCESSED_DIR / "test.csv")
-    test_ds = make_dataset(test_df, BATCH_SIZE)
+    val_df = pd.read_csv(PROCESSED_DIR / "val.csv")
+    val_ds = make_dataset(val_df, BATCH_SIZE)
     model = tf.keras.models.load_model(MODEL_DIR / f"{args.model}.keras")
-    probs = model.predict(test_ds, verbose=0).reshape(-1)
-    y = test_df["label"].to_numpy(dtype=int)
+    probs = model.predict(val_ds, verbose=0).reshape(-1)
+    y = val_df["label"].to_numpy(dtype=int)
 
     rows = []
     for threshold in np.arange(0.10, 0.91, 0.05):
@@ -33,7 +33,7 @@ def main():
 
     out = pd.DataFrame(rows)
     print(out.to_string(index=False))
-    out.to_csv("outputs/thresholds.csv", index=False)
+    out.to_csv(f"outputs/{args.model}_validation_thresholds.csv", index=False)
 
 
 if __name__ == "__main__":
