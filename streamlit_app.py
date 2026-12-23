@@ -1,291 +1,165 @@
-import os
 import json
+import os
+from io import BytesIO
 from pathlib import Path
-import streamlit as st
+
 import requests
+import streamlit as st
 from PIL import Image
 
+
 API_URL = os.environ.get("SKIN_API_URL", "http://127.0.0.1:8000")
+RESULTS_DIR = Path(__file__).resolve().parent / "outputs"
 
 st.set_page_config(
     page_title="Skin Lesion Screening",
     page_icon="🔬",
-    layout="wide"
+    layout="wide",
 )
 
-# -----------------------------
-# Header
-# -----------------------------
 
-st.title("🔬 Skin Cancer Detection Using Deep Learning")
+def clear_screening_result():
+    st.session_state.pop("screening_result", None)
 
-st.caption(
-       "AI-based analysis of dermoscopic skin lesion images using "
-       "MobileNetV3Large trained on the HAM10000 dataset."
-)
+
+def analyze_image(uploaded_file):
+    files = {
+        "file": (
+            uploaded_file.name,
+            uploaded_file.getvalue(),
+            uploaded_file.type,
+        )
+    }
+    response = requests.post(f"{API_URL}/predict", files=files, timeout=60)
+    response.raise_for_status()
+    result = response.json()
+    score = float(result["risk_score"])
+    threshold = float(result["threshold"])
+    return {
+        "score": score,
+        "threshold": threshold,
+        "suspicious": result.get("suspicious", score >= threshold),
+        "model": result.get("model", "MobileNetV3Large"),
+    }
+
+
+st.title("🔬 Skin Lesion Screening")
+st.caption("Deep learning demo using MobileNetV3Large and the HAM10000 dataset.")
 st.warning(
-      "⚠️ This system is intended for research and educational screening only. "
-      "It does not provide a medical diagnosis."
+    "For research and education only. This tool does not provide a medical diagnosis."
 )
+
+upload_col, result_col = st.columns([1, 1.2], gap="large")
+
+with upload_col:
+    with st.container(border=True):
+        st.subheader("1. Upload an image")
+        st.caption("Choose a dermoscopic skin-lesion image in JPG or PNG format.")
+        uploaded_file = st.file_uploader(
+            "Choose an image",
+            type=["jpg", "jpeg", "png"],
+            key="lesion_upload",
+            on_change=clear_screening_result,
+        )
+
+        if uploaded_file is not None:
+            try:
+                # Resize only the preview. The API receives the original image.
+                with Image.open(BytesIO(uploaded_file.getvalue())) as image:
+                    preview = image.copy()
+                preview.thumbnail((240, 170))
+                st.image(preview, caption="Image preview", width=preview.width)
+            except (OSError, ValueError):
+                st.error("This file could not be opened as an image. Please choose another.")
+                uploaded_file = None
+                clear_screening_result()
+
+        if uploaded_file is not None:
+            if st.button("Analyze image", type="primary"):
+                clear_screening_result()
+                with st.spinner("Analyzing image..."):
+                    try:
+                        st.session_state["screening_result"] = analyze_image(uploaded_file)
+                    except requests.exceptions.Timeout:
+                        st.error("The analysis took too long. Please try again.")
+                    except requests.exceptions.ConnectionError:
+                        st.error("Cannot connect to the API. Make sure FastAPI is running.")
+                    except requests.exceptions.HTTPError:
+                        st.error("The API could not process this image. Check the API and try again.")
+                    except (requests.exceptions.RequestException, KeyError, TypeError, ValueError):
+                        st.error("The API response could not be read. Please try again.")
+
+with result_col:
+    with st.container(border=True):
+        st.subheader("2. Screening result")
+        result = st.session_state.get("screening_result")
+
+        if result is None:
+            st.info("Upload an image and select Analyze image to see the result.")
+        else:
+            if result["suspicious"]:
+                st.warning("Suspicious pattern flagged")
+            else:
+                st.info("No suspicious pattern flagged")
+
+            score_col, cutoff_col = st.columns(2)
+            score_col.metric("Model score", f"{result['score']:.2%}")
+            cutoff_col.metric("Decision cutoff", f"{result['threshold']:.0%}")
+            st.caption(
+                "The score is a model output, not a calibrated probability of cancer. "
+                "A result cannot rule out disease."
+            )
+
+            st.markdown("**Next steps**")
+            st.write("Consult a qualified healthcare professional about any lesion that concerns you.")
+
+            with st.expander("Technical details"):
+                st.write("**Model:**", result["model"])
+                st.write("**Input size:** 224 × 224")
+                st.write("**Dataset:** HAM10000")
+                st.write("**Task:** Binary skin-lesion screening")
+
 
 st.divider()
 
-# -----------------------------
-# Main layout
-# -----------------------------
+with st.expander("Model comparison"):
+    st.caption("Saved test results at each model's stated cutoff.")
+    comparison_rows = []
+    for run, label in [
+        ("mobilenetv3large_auc_schedule", "MobileNetV3Large (selected)"),
+        ("mobilenetv3large_30epochs", "MobileNetV3Large (30 epochs)"),
+        ("densenet121", "DenseNet121"),
+    ]:
+        metrics_path = RESULTS_DIR / f"{run}_metrics.json"
+        if metrics_path.exists():
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+            comparison_rows.append({
+                "Model": label,
+                "Cutoff": metrics["threshold"],
+                "Accuracy": f"{metrics['accuracy']:.2%}",
+                "Sensitivity": f"{metrics['sensitivity_recall']:.2%}",
+                "Specificity": f"{metrics['specificity']:.2%}",
+                "F1 Score": f"{metrics['f1']:.3f}",
+                "ROC-AUC": f"{metrics['roc_auc']:.3f}",
+            })
 
-left_col, right_col = st.columns([1, 1])
-
-with left_col:
-
-    st.subheader("Upload Lesion Image")
-
-    st.info(
-       "📷 Please upload only a dermoscopic skin lesion image. "
-       "Images of objects, animals, scenery, or other non-skin content are not supported."
-    )
-
-    uploaded_file = st.file_uploader(
-        "Choose a dermoscopic image",
-        type=["jpg", "jpeg", "png"]
-    )
-    if uploaded_file is not None:
-
-        image = Image.open(uploaded_file)
-
-        st.image(
-            image,
-            caption="Uploaded Image",
-            use_container_width=True
+    if comparison_rows:
+        st.dataframe(comparison_rows, hide_index=True)
+        st.caption(
+            "Results at different cutoffs are not directly comparable. "
+            "The selected model uses a cutoff of 0.35."
         )
-
-with right_col:
-
-    st.subheader("Screening Result")
-
-    if uploaded_file is None:
-
-        st.info(
-            "Upload a skin lesion image to begin analysis."
-        )
-
     else:
+        st.info("Saved model evaluation results are not available.")
 
-        if st.button(
-            "Analyze Image",
-            type="primary",
-            use_container_width=True
-        ):
+    validation_path = RESULTS_DIR / "mobilenetv3large_auc_schedule_validation.json"
+    if validation_path.exists():
+        selected = json.loads(validation_path.read_text(encoding="utf-8"))["metrics_by_threshold"]["0.35"]
+        st.caption(
+            f"Selected model on validation data at cutoff 0.35: "
+            f"accuracy {selected['accuracy']:.2%}, "
+            f"sensitivity {selected['sensitivity_recall']:.2%}, "
+            f"specificity {selected['specificity']:.2%}."
+        )
 
-            with st.spinner("Analyzing image..."):
-
-                try:
-
-                    files = {
-                        "file": (
-                            uploaded_file.name,
-                            uploaded_file.getvalue(),
-                            uploaded_file.type
-                        )
-                    }
-
-                    response = requests.post(
-                        f"{API_URL}/predict",
-                        files=files,
-                        timeout=60
-                    )
-
-                    if response.status_code != 200:
-
-                        st.error(
-                            f"API Error: {response.text}"
-                        )
-
-                    else:
-
-                        result = response.json()
-
-                        score = float(result["risk_score"])
-                        percentage = float(
-                            result["risk_percentage"]
-                        )
-                        threshold = float(
-                            result["threshold"]
-                        )
-
-                        suspicious = result.get("suspicious", score >= threshold)
-
-                        # -----------------------------
-                        # Result card
-                        # -----------------------------
-
-                        if suspicious:
-
-                            st.error(
-                                f"### ⚠️ {result['classification']}"
-                            )
-
-                        else:
-
-                            st.success(
-                                f"### ✅ {result['classification']}"
-                            )
-
-                        # -----------------------------
-                        # Metrics
-                        # -----------------------------
-
-                        metric_col1, metric_col2 = st.columns(2)
-
-                        metric_col1.metric(
-                            "AI Risk Score",
-                            f"{percentage:.2f}%"
-                        )
-
-                        metric_col2.metric(
-                            "Decision Threshold",
-                            f"{threshold * 100:.0f}%"
-                        )
-
-                        st.progress(
-                            min(max(score, 0.0), 1.0)
-                        )
-
-                        # -----------------------------
-                        # Risk interpretation
-                        # -----------------------------
-
-                        if percentage < 20:
-
-                            st.write(
-                                "**Risk Level:** Low model score"
-                            )
-
-                        elif percentage < 35:
-
-                            st.write(
-                                "**Risk Level:** Moderate model score"
-                            )
-
-                        else:
-
-                            st.write(
-                                "**Risk Level:** Higher model score"
-                            )
-
-                        st.divider()
-
-                        # -----------------------------
-                        # Recommendation
-                        # -----------------------------
-
-                        st.subheader("Recommendation")
-
-                        st.info(
-                            result["recommendation"]
-                        )
-
-                        # -----------------------------
-                        # Technical details
-                        # -----------------------------
-
-                        with st.expander(
-                            "Technical Details"
-                        ):
-
-                            st.write(
-                                "**Model:**",
-                                result["model"]
-                            )
-
-                            st.write(
-                                "**Risk Score:**",
-                                round(score, 4)
-                            )
-
-                            st.write(
-                                "**Threshold:**",
-                                threshold
-                            )
-
-                            st.write(
-                                "**Input Size:** 224 × 224"
-                            )
-
-                            st.write(
-                                "**Dataset:** HAM10000"
-                            )
-
-                            st.write(
-                                "**Task:** Binary skin lesion screening"
-                            )
-
-                except requests.exceptions.ConnectionError:
-
-                    st.error(
-                        "Cannot connect to the FastAPI backend. "
-                        "Make sure the API is running on port 8000."
-                    )
-
-                except Exception as e:
-
-                    st.error(
-                        f"Unexpected error: {e}"
-                    )
-
-# -----------------------------
-# Model comparison
-# -----------------------------
-
-st.divider()
-
-st.subheader("Model Comparison")
-
-results_dir = Path(__file__).resolve().parent / "outputs"
-comparison_rows = []
-for run, label in [
-    ("mobilenetv3large_auc_schedule", "MobileNetV3Large (selected)"),
-    ("mobilenetv3large_30epochs", "MobileNetV3Large (new training)"),
-    ("densenet121", "DenseNet121"),
-]:
-    metrics_path = results_dir / f"{run}_metrics.json"
-    if metrics_path.exists():
-        metrics = json.loads(metrics_path.read_text())
-        comparison_rows.append({
-            "Model": label,
-            "Cutoff": metrics["threshold"],
-            "Accuracy": f"{metrics['accuracy']:.2%}",
-            "Sensitivity": f"{metrics['sensitivity_recall']:.2%}",
-            "Specificity": f"{metrics['specificity']:.2%}",
-            "F1 Score": f"{metrics['f1']:.3f}",
-            "ROC-AUC": f"{metrics['roc_auc']:.3f}",
-        })
-if comparison_rows:
-    st.dataframe(comparison_rows, use_container_width=True, hide_index=True)
-else:
-    st.info("Saved model evaluation results are not available.")
-st.caption(
-    "The selected MobileNetV3Large uses cutoff 0.35. All rows show saved test "
-    "results at their stated cutoffs; accuracy and recall across different "
-    "cutoffs are not a like-for-like comparison."
-)
-validation_path = results_dir / "mobilenetv3large_auc_schedule_validation.json"
-if validation_path.exists():
-    selected = json.loads(validation_path.read_text())["metrics_by_threshold"]["0.35"]
-    st.caption(
-        f"Selected model at cutoff 0.35 on validation data: accuracy "
-        f"{selected['accuracy']:.2%}, sensitivity {selected['sensitivity_recall']:.2%}, "
-        f"specificity {selected['specificity']:.2%}."
-    )
-
-# -----------------------------
-# Disclaimer
-# -----------------------------
-
-st.divider()
-
-st.warning(
-    "Medical Disclaimer: This application is a research prototype. "
-    "Its predictions must not be used as a substitute for diagnosis, "
-    "medical advice, or professional dermatological evaluation."
-)
+st.caption("Research prototype. Predictions should not be used as medical advice.")
